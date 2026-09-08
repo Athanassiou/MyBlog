@@ -42,11 +42,13 @@
         <span class="login-logo-text">athanassiou.me</span>
     </div>
     <div class="error-msg">Benutzername oder Passwort falsch.</div>
-    <form method="post" action="j_security_check">
-        <label for="j_username">Benutzername</label>
-        <input type="text"     id="j_username" name="j_username" autofocus autocomplete="username">
-        <label for="j_password">Passwort</label>
-        <input type="password" id="j_password" name="j_password" autocomplete="current-password">
+    <form method="post" action="<%= request.getContextPath() %>/login">
+        <% String next = request.getParameter("next"); %>
+        <% if (next != null) { %><input type="hidden" name="next" value="<%= next %>"><% } %>
+        <label for="username">Benutzername</label>
+        <input type="text"     id="username" name="username" autofocus autocomplete="username">
+        <label for="password">Passwort</label>
+        <input type="password" id="password" name="password" autocomplete="current-password">
         <button type="submit">Erneut versuchen</button>
     </form>
     <a class="back-link" href="/">← Zurück zur Startseite</a>
