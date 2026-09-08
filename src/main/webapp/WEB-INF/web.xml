@@ -128,16 +128,35 @@
         <env-entry-value>/opt/tomcat/webapps/ROOT</env-entry-value>
     </env-entry>
 
-    <!-- ─── Container-Managed Auth ───────────────────────────── -->
+    <!-- ─── Container-Managed Auth ─────────────────────────────
+         /admin/users* liegt bewusst NICHT mehr unter der breiten /admin/*-Constraint, sondern
+         hat eine eigene, auf die Plattform-Rolle ADMIN beschraenkte Constraint: der Servlet-Spec
+         zufolge werden mehrere auf dieselbe URL passende Constraints per UNION der erlaubten
+         Rollen kombiniert, nicht "spezifischstes Pattern gewinnt" — eine zusaetzliche
+         /admin/users*-Constraint NEBEN der bestehenden /admin/*-Regel wuerde also gerade NICHT
+         einschraenken, sondern jeden USER-Account weiterhin durchlassen. Die alte Regel muss
+         daher auf die Pfade verengt werden, die tatsaechlich nur USER brauchen. -->
 
     <security-constraint>
         <web-resource-collection>
             <web-resource-name>Geschützter Bereich</web-resource-name>
             <url-pattern>/dashboard/*</url-pattern>
-            <url-pattern>/admin/*</url-pattern>
+            <url-pattern>/admin/blogs/*</url-pattern>
+            <url-pattern>/admin/members/*</url-pattern>
         </web-resource-collection>
         <auth-constraint>
             <role-name>USER</role-name>
+        </auth-constraint>
+    </security-constraint>
+
+    <security-constraint>
+        <web-resource-collection>
+            <web-resource-name>Plattform-Benutzerverwaltung</web-resource-name>
+            <url-pattern>/admin/users</url-pattern>
+            <url-pattern>/admin/users/*</url-pattern>
+        </web-resource-collection>
+        <auth-constraint>
+            <role-name>ADMIN</role-name>
         </auth-constraint>
     </security-constraint>
 
@@ -152,6 +171,9 @@
 
     <security-role>
         <role-name>USER</role-name>
+    </security-role>
+    <security-role>
+        <role-name>ADMIN</role-name>
     </security-role>
 
     <!-- ─── Statische Assets (FontAwesome etc.) ─────────────── -->

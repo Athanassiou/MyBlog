@@ -36,6 +36,7 @@ public class ApiServlet extends HttpServlet {
                         .put("loggedIn", true)
                         .put("displayName", s.getAttribute("displayName"))
                         .put("username", s.getAttribute("username"))
+                        .put("isAdmin", req.isUserInRole("ADMIN"))
                         .toString());
             } else {
                 json(resp, 200, new JSONObject().put("loggedIn", false).toString());

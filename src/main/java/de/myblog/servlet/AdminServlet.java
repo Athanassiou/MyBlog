@@ -8,10 +8,17 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.*;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * /admin/                       → Benutzerübersicht
- * /admin/users/new              → Benutzer anlegen
+ * /admin/                       → Redirect auf /admin/blogs/
+ * /admin/users                  → Benutzerübersicht (nur Plattform-Rolle ADMIN)
+ * /admin/users/new              → Benutzer anlegen (nur ADMIN)
+ * /admin/users/{id}/edit        → Benutzer bearbeiten (nur ADMIN)
+ * /admin/users/{id}/deactivate  → alle user_roles entfernen, reversibel (POST, nur ADMIN)
+ * /admin/users/{id}/delete      → hartes Löschen (POST, nur ADMIN)
  * /admin/blogs/                 → Alle Blogs
  * /admin/blogs/new              → Blog anlegen
  * /admin/blogs/{id}/edit        → Blog bearbeiten
@@ -27,7 +34,10 @@ public class AdminServlet extends HttpServlet {
 
     // ─── Auth-Guard ───────────────────────────────────────────────
     // Platform-Admin = eingeloggt (jeder kann eigene Blogs verwalten).
-    // Spezielle Blog-Operationen prüfen Rolle per DB.
+    // Die Benutzerverwaltung selbst (/admin/users*) ist zusaetzlich auf die Plattform-Rolle
+    // ADMIN beschraenkt (request.isUserInRole -- containergestuetzt, nicht nur App-Code, siehe
+    // web.xml security-constraint fuer /admin/users*). Spezielle Blog-Operationen pruefen ihre
+    // eigene Blog-Rolle per DB wie bisher (anderes Konzept, siehe hasRoleInBlog).
 
     private boolean isLoggedIn(HttpServletRequest req) {
         HttpSession s = req.getSession(false);
@@ -36,6 +46,10 @@ public class AdminServlet extends HttpServlet {
 
     private int userId(HttpServletRequest req) {
         return (int) req.getSession().getAttribute("userId");
+    }
+
+    private String username(HttpServletRequest req) {
+        return (String) req.getSession().getAttribute("username");
     }
 
     private boolean hasRoleInBlog(int blogId, HttpServletRequest req, String... allowed) {
@@ -47,6 +61,12 @@ public class AdminServlet extends HttpServlet {
         } catch (Exception e) { return false; }
     }
 
+    /** App-seitige Zusatzpruefung neben der containergestuetzten web.xml-Constraint auf
+     *  /admin/users* -- guenstige zweite Absicherung, klarere Fehlermeldung im Log. */
+    private boolean isAdmin(HttpServletRequest req) {
+        return req.isUserInRole("ADMIN");
+    }
+
     // ─── GET ──────────────────────────────────────────────────────
 
     @Override
@@ -56,16 +76,33 @@ public class AdminServlet extends HttpServlet {
         if (!isLoggedIn(req)) { resp.sendRedirect(req.getContextPath() + "/login"); return; }
 
         String sub = subPath(req);
+        if (sub.startsWith("users") && !isAdmin(req)) { resp.sendError(403); return; }
 
         try {
-            if (sub.isEmpty() || sub.equals("users")) {
-                req.setAttribute("users", userService.listAll());
-                req.setAttribute("blogs", blogService.listPublic());
+            if (sub.isEmpty()) {
+                resp.sendRedirect(req.getContextPath() + "/admin/blogs/");
+
+            } else if (sub.equals("users")) {
+                List<User> users = userService.listAll();
+                Map<String, List<String>> roles = new HashMap<>();
+                for (User u : users) roles.put(u.username, userService.listRoles(u.username));
+                req.setAttribute("users", users);
+                req.setAttribute("roles", roles);
+                req.setAttribute("currentUsername", username(req));
                 req.getRequestDispatcher("/WEB-INF/views/admin/users.jsp").forward(req, resp);
 
             } else if (sub.equals("users/new")) {
                 req.setAttribute("blogs", blogService.listPublic());
                 req.getRequestDispatcher("/WEB-INF/views/admin/user-form.jsp").forward(req, resp);
+
+            } else if (sub.matches("users/\\d+/edit")) {
+                int id = Integer.parseInt(sub.split("/")[1]);
+                User target = userService.findById(id);
+                if (target == null) { resp.sendError(404); return; }
+                req.setAttribute("targetUser", target);
+                req.setAttribute("targetRoles", userService.listRoles(target.username));
+                req.setAttribute("isSelf", target.id == userId(req));
+                req.getRequestDispatcher("/WEB-INF/views/admin/user-edit.jsp").forward(req, resp);
 
             } else if (sub.equals("blogs") || sub.equals("blogs/")) {
                 req.setAttribute("blogs", blogService.listAll());
@@ -106,10 +143,20 @@ public class AdminServlet extends HttpServlet {
         if (!isLoggedIn(req)) { resp.sendError(403); return; }
 
         String sub = subPath(req);
+        if (sub.startsWith("users") && !isAdmin(req)) { resp.sendError(403); return; }
 
         try {
             if (sub.equals("users/new")) {
                 handleCreateUser(req, resp);
+
+            } else if (sub.matches("users/\\d+/edit")) {
+                handleEditUser(Integer.parseInt(sub.split("/")[1]), req, resp);
+
+            } else if (sub.matches("users/\\d+/deactivate")) {
+                handleDeactivateUser(Integer.parseInt(sub.split("/")[1]), req, resp);
+
+            } else if (sub.matches("users/\\d+/delete")) {
+                handleDeleteUser(Integer.parseInt(sub.split("/")[1]), req, resp);
 
             } else if (sub.equals("blogs/new")) {
                 handleCreateBlog(req, resp);
@@ -176,12 +223,96 @@ public class AdminServlet extends HttpServlet {
             req.getRequestDispatcher("/WEB-INF/views/admin/user-form.jsp").forward(req, resp);
             return;
         }
+        // Plattform-Rolle USER wird bereits in userService.create() gesetzt (sonst koennte sich
+        // der neue Account nirgends einloggen); ADMIN ist hier optional und zusaetzlich.
+        if ("on".equals(req.getParameter("platformAdmin"))) {
+            userService.addRole(created.username, "ADMIN");
+        }
         String role   = req.getParameter("role");
         String blogIdStr = req.getParameter("blogId");
         if (role != null && !role.isBlank() && blogIdStr != null && !blogIdStr.isBlank()) {
             blogService.addMember(Integer.parseInt(blogIdStr), created.id, role);
         }
-        resp.sendRedirect(req.getContextPath() + "/admin/");
+        resp.sendRedirect(req.getContextPath() + "/admin/users");
+    }
+
+    private void handleEditUser(int id, HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        User target = userService.findById(id);
+        if (target == null) { resp.sendError(404); return; }
+
+        userService.updateProfile(id, req.getParameter("displayName"), req.getParameter("email"));
+
+        String newPassword = req.getParameter("password");
+        if (newPassword != null && !newPassword.isBlank()) {
+            userService.resetPassword(id, newPassword);
+        }
+
+        boolean wantsAdmin = "on".equals(req.getParameter("platformAdmin"));
+        boolean isAdminNow = userService.listRoles(target.username).contains("ADMIN");
+        boolean isSelf = target.id == userId(req);
+        if (isAdminNow && !wantsAdmin) {
+            // Letzte verbleibende ADMIN-Rolle nicht entfernbar -- wuerde die gesamte Plattform
+            // aussperren, da niemand mehr /admin/users erreichen koennte, um es zu korrigieren.
+            if (isSelf) {
+                req.setAttribute("error", "Du kannst dir nicht selbst die Rolle ADMIN entziehen.");
+            } else if (userService.countUsersWithRole("ADMIN") <= 1) {
+                req.setAttribute("error", "Die letzte verbleibende ADMIN-Rolle kann nicht entfernt werden.");
+            } else {
+                userService.removeRole(target.username, "ADMIN");
+            }
+        } else if (!isAdminNow && wantsAdmin) {
+            userService.addRole(target.username, "ADMIN");
+        }
+
+        if (req.getAttribute("error") != null) {
+            req.setAttribute("targetUser", userService.findById(id));
+            req.setAttribute("targetRoles", userService.listRoles(target.username));
+            req.setAttribute("isSelf", isSelf);
+            req.getRequestDispatcher("/WEB-INF/views/admin/user-edit.jsp").forward(req, resp);
+            return;
+        }
+        resp.sendRedirect(req.getContextPath() + "/admin/users");
+    }
+
+    private void handleDeactivateUser(int id, HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        User target = userService.findById(id);
+        if (target == null) { resp.sendError(404); return; }
+        if (target.id == userId(req)) { resp.sendError(400, "Eigenen Account nicht deaktivieren."); return; }
+        if (userService.listRoles(target.username).contains("ADMIN")
+                && userService.countUsersWithRole("ADMIN") <= 1) {
+            resp.sendError(400, "Letzter verbleibender ADMIN-Account kann nicht deaktiviert werden.");
+            return;
+        }
+        // Entfernt saemtliche user_roles-Zeilen -- Passwort/Account bleiben erhalten, der
+        // Container-Realm laesst den Login zwar noch zu, aber jede auth-constraint role-name
+        // greift dann nirgends mehr (Server-weit sofort ausgesperrt), jederzeit per erneuter
+        // Rollenzuweisung reversibel.
+        for (String role : userService.listRoles(target.username)) {
+            userService.removeRole(target.username, role);
+        }
+        resp.sendRedirect(req.getContextPath() + "/admin/users");
+    }
+
+    private void handleDeleteUser(int id, HttpServletRequest req, HttpServletResponse resp) throws Exception {
+        User target = userService.findById(id);
+        if (target == null) { resp.sendError(404); return; }
+        if (target.id == userId(req)) { resp.sendError(400, "Eigenen Account nicht löschen."); return; }
+        try {
+            userService.delete(id);
+        } catch (java.sql.SQLException e) {
+            // FK-Constraint: der User besitzt noch Blogs/Artikel/Kommentare (schema.sql hat dort
+            // bewusst kein ON DELETE CASCADE) -- freundliche Fehlermeldung statt HTTP 500.
+            req.setAttribute("error", "Kann nicht gelöscht werden: Benutzer besitzt noch Inhalte "
+                    + "(Blogs, Artikel oder Kommentare in MyBlog). Vorher übertragen oder löschen.");
+            req.setAttribute("users", userService.listAll());
+            Map<String, List<String>> roles = new HashMap<>();
+            for (User u : userService.listAll()) roles.put(u.username, userService.listRoles(u.username));
+            req.setAttribute("roles", roles);
+            req.setAttribute("currentUsername", username(req));
+            req.getRequestDispatcher("/WEB-INF/views/admin/users.jsp").forward(req, resp);
+            return;
+        }
+        resp.sendRedirect(req.getContextPath() + "/admin/users");
     }
 
     private void handleCreateBlog(HttpServletRequest req, HttpServletResponse resp) throws Exception {

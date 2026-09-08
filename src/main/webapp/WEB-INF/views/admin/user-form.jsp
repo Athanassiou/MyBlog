@@ -43,6 +43,13 @@
         <label>Passwort *</label>
         <input type="password" name="password" required>
       </div>
+      <div class="field">
+        <label>Plattform-Rolle</label>
+        <label style="flex-direction:row;align-items:center;gap:8px;text-transform:none;font-size:14px;font-weight:400;color:var(--text)">
+          <input type="checkbox" name="platformAdmin" style="width:auto"> Administrator (Zugriff auf die Benutzerverwaltung selbst)
+        </label>
+        <span style="font-size:12px;color:var(--muted)">Die Rolle USER wird immer automatisch vergeben (sonst kein Login möglich).</span>
+      </div>
       <div class="field" style="margin-bottom:24px">
         <label>Blog-Rolle (optional)</label>
         <select name="role" class="role-select" style="width:100%">
