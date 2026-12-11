@@ -43,8 +43,15 @@
     </div>
     <div class="error-msg">Benutzername oder Passwort falsch.</div>
     <form method="post" action="<%= request.getContextPath() %>/login">
-        <% String next = request.getParameter("next"); %>
-        <% if (next != null) { %><input type="hidden" name="next" value="<%= next %>"><% } %>
+        <%
+            String next = request.getParameter("next");
+            if (next == null) {
+                String uri = (String) request.getAttribute("jakarta.servlet.forward.request_uri");
+                String query = (String) request.getAttribute("jakarta.servlet.forward.query_string");
+                if (uri != null && !uri.endsWith("/login")) next = query != null ? uri + "?" + query : uri;
+            }
+        %>
+        <% if (next != null) { %><input type="hidden" name="next" value="<%= next.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;") %>"><% } %>
         <label for="username">Benutzername</label>
         <input type="text"     id="username" name="username" autofocus autocomplete="username">
         <label for="password">Passwort</label>

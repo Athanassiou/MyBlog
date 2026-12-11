@@ -15,7 +15,7 @@ public class LoginServlet extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
         if (req.getUserPrincipal() != null) {
-            resp.sendRedirect(req.getContextPath() + "/dashboard/");
+            resp.sendRedirect(target(req));
             return;
         }
         req.getRequestDispatcher("/login.jsp").forward(req, resp);
@@ -24,9 +24,14 @@ public class LoginServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
+        // Schon angemeldet (z.B. per SSO aus einem anderen Tab): req.login() würde dann eine
+        // Exception werfen und fälschlich "Passwort falsch" anzeigen.
+        if (req.getUserPrincipal() != null) {
+            resp.sendRedirect(target(req));
+            return;
+        }
         String username = req.getParameter("username");
         String password = req.getParameter("password");
-        String next     = req.getParameter("next");
 
         try {
             req.login(username, password);
@@ -39,12 +44,22 @@ public class LoginServlet extends HttpServlet {
                 s.setAttribute("displayName", user.displayName);
             }
 
-            resp.sendRedirect(next != null && next.startsWith("/") ? next
-                    : req.getContextPath() + "/dashboard/");
+            resp.sendRedirect(target(req));
 
         } catch (Exception e) {
             req.setAttribute("error", "Benutzername oder Passwort falsch.");
             req.getRequestDispatcher("/login.jsp").forward(req, resp);
         }
+    }
+
+    // Nur lokale Pfade zulassen: "//host", Backslashes und Steuerzeichen deutet der Browser
+    // sonst als Sprung auf eine fremde Seite (Open Redirect).
+    private String target(HttpServletRequest req) {
+        String next = req.getParameter("next");
+        if (next != null && next.startsWith("/") && !next.startsWith("//")
+                && next.indexOf('\\') < 0 && next.chars().noneMatch(c -> c < 0x20)) {
+            return next;
+        }
+        return req.getContextPath() + "/dashboard/";
     }
 }
